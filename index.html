@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8" />
+<title>Wave Game met Aaneengeschakelde Piramides</title>
+<style>
+  body {
+    margin: 0;
+    background: #111;
+    overflow: hidden;
+    font-family: Arial, sans-serif;
+  }
+  canvas {
+    display: block;
+    margin: auto;
+    background: #000;
+  }
+  #ui {
+    position: absolute;
+    top: 10px;
+    right: 20px;
+    color: white;
+    font-size: 18px;
+    user-select: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="ui">
+  Tijd: <span id="time">0.0</span><br />
+  High score: <span id="highscore">0.0</span>
+</div>
+
+<canvas id="game" width="900" height="500"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let holding = false;
+const baseSpeed = 6;
+let speed = baseSpeed;
+const waveSpeed = 4;
+
+let timeAlive = 0;
+let highScore = localStorage.getItem("highScore") || 0;
+document.getElementById("highscore").textContent = highScore;
+
+const player = {
+  x: 150,
+  y: canvas.height / 2,
+  size: 8,
+};
+
+let obstacles = [];
+let gameTime = 0;
+let alive = true;
+
+let trail = [];
+const maxTrail = 30;
+const trailSpacing = 4;
+
+document.addEventListener("mousedown", () => (holding = true));
+document.addEventListener("mouseup", () => (holding = false));
+document.addEventListener("touchstart", () => (holding = true));
+document.addEventListener("touchend", () => (holding = false));
+
+function resetGame() {
+  obstacles = [];
+  trail = [];
+  player.y = canvas.height / 2;
+  gameTime = 0;
+  timeAlive = 0;
+  speed = baseSpeed;
+  alive = true;
+  // Vul het startgebied met aaneengeschakelde piramides
+  spawnInitialObstacles();
+}
+
+// Functie om aaneengeschakelde piramides te spawnen zodat ze elkaar raken
+function spawnInitialObstacles() {
+  const corridorMin = 50;  // nauwe doorgang
+  const corridorMax = 80;
+  const corridorHeight = corridorMin + Math.random() * (corridorMax - corridorMin);
+
+  let xPos = 0;
+
+  // We vullen het scherm + extra (1500 px) met piramides aan elkaar
+  while (xPos < canvas.width + 1500) {
+    // piramide breedte tussen 20 en 35 (kleiner dan voorheen om strak aan te sluiten)
+    const width = 20 + Math.random() * 15;
+
+    // Onderpiramide hoogte 110..160
+    const underHeight = 110 + Math.random() * 50;
+
+    // Bovenpiramide hoogte, rekening houdend met corridor
+    let overHeight = corridorHeight - underHeight;
+    if (overHeight < 110) overHeight = 110;
+    if (overHeight > 160) overHeight = 160;
+
+    obstacles.push({
+      x: xPos,
+      width,
+      underHeight,
+      overHeight,
+    });
+
+    xPos += width; // volgende piramide begint direct na deze (zonder gap)
+  }
+}
+
+// Vervang spawnObstacle door een versie die 1 piramide maakt die ook direct aanhaakt op laatste
+function spawnObstacle() {
+  if (obstacles.length === 0) {
+    spawnInitialObstacles();
+    return;
+  }
+
+  const corridorMin = 50;
+  const corridorMax = 80;
+  const corridorHeight = corridorMin + Math.random() * (corridorMax - corridorMin);
+
+  // Bepaal x van nieuwe piramide (direct aansluitend op laatste)
+  const last = obstacles[obstacles.length - 1];
+  const xPos = last.x + last.width;
+
+  const width = 20 + Math.random() * 15;
+  const underHeight = 110 + Math.random() * 50;
+
+  let overHeight = corridorHeight - underHeight;
+  if (overHeight < 110) overHeight = 110;
+  if (overHeight > 160) overHeight = 160;
+
+  obstacles.push({
+    x: xPos,
+    width,
+    underHeight,
+    overHeight,
+  });
+}
+
+function pointInTriangle(px, py, ax, ay, bx, by, cx, cy) {
+  const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+  const d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+  const d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+  const hasNeg = d1 < 0 || d2 < 0 || d3 < 0;
+  const hasPos = d1 > 0 || d2 > 0 || d3 > 0;
+  return !(hasNeg && hasPos);
+}
+
+function update() {
+  if (!alive) return;
+
+  gameTime += 1 / 60;
+  timeAlive += 1 / 60;
+
+  speed = baseSpeed + timeAlive * 0.15;
+
+  // Directe beweging omhoog of omlaag
+  player.y += holding ? -waveSpeed : waveSpeed;
+
+  // Trail update (punt horizontaal naar links schuiven)
+  for (let i = 0; i < trail.length; i++) {
+    trail[i].x -= speed;
+  }
+
+  if (
+    trail.length === 0 ||
+    trail[trail.length - 1].x < player.x - trailSpacing
+  ) {
+    trail.push({ x: player.x, y: player.y });
+  }
+
+  while (trail.length > maxTrail) {
+    trail.shift();
+  }
+
+  // Obstakels bewegen
+  obstacles.forEach((o) => (o.x -= speed));
+  // Obstakels die uit het scherm links zijn verwijderen
+  obstacles = obstacles.filter((o) => o.x + o.width > 0);
+
+  // Zorg dat er altijd genoeg obstakels zijn aan de rechterkant (minimaal schermbreedte + 500px extra)
+  const last = obstacles.length ? obstacles[obstacles.length - 1] : null;
+  if (!last || last.x + last.width < canvas.width + 500) {
+    spawnObstacle();
+  }
+
+  // Botsing detectie
+  for (let o of obstacles) {
+    const px = player.x;
+    const py = player.y;
+
+    // Onder piramide
+    if (
+      pointInTriangle(
+        px,
+        py,
+        o.x,
+        canvas.height,
+        o.x + o.width / 2,
+        canvas.height - o.underHeight,
+        o.x + o.width,
+        canvas.height
+      )
+    ) {
+      alive = false;
+    }
+
+    // Boven piramide
+    if (
+      pointInTriangle(
+        px,
+        py,
+        o.x,
+        0,
+        o.x + o.width / 2,
+        o.overHeight,
+        o.x + o.width,
+        0
+      )
+    ) {
+      alive = false;
+    }
+  }
+
+  if (player.y < 0 || player.y > canvas.height) alive = false;
+
+  if (!alive) {
+    if (timeAlive > highScore) {
+      highScore = timeAlive.toFixed(1);
+      localStorage.setItem("highScore", highScore);
+      document.getElementById("highscore").textContent = highScore;
+    }
+    setTimeout(resetGame, 800);
+  }
+
+  document.getElementById("time").textContent = timeAlive.toFixed(1);
+}
+
+function drawTriangle(x, y, w, h, up = true) {
+  ctx.beginPath();
+  if (up) {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w / 2, y - h);
+    ctx.lineTo(x + w, y);
+  } else {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w / 2, y + h);
+    ctx.lineTo(x + w, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Trail met schuine offset achter speler
+  ctx.strokeStyle = "rgba(0, 255, 255, 0.6)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < trail.length; i++) {
+    let p = trail[i];
+    let offsetX = p.x - i * trailSpacing * 0.7;
+    if (i === 0) ctx.moveTo(offsetX, p.y);
+    else ctx.lineTo(offsetX, p.y);
+  }
+  ctx.stroke();
+
+  // Speler (golvend pijltje)
+  ctx.fillStyle = "#0ff";
+  ctx.beginPath();
+  ctx.moveTo(player.x + player.size, player.y);
+  ctx.lineTo(player.x - player.size, player.y - player.size);
+  ctx.lineTo(player.x - player.size, player.y + player.size);
+  ctx.closePath();
+  ctx.fill();
+
+  // Obstakels (rood)
+  ctx.fillStyle = "#f00";
+  for (let o of obstacles) {
+    drawTriangle(o.x, canvas.height, o.width, o.underHeight, true);
+    drawTriangle(o.x, 0, o.width, o.overHeight, false);
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+resetGame();
+loop();
+</script>
+
+</body>
+</html>
